@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Op weg naar Gent</title>
+<!--app--><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Gent"><meta name="referrer" content="no-referrer"><!--/app-->
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#0F6E6A;color:#fff;font:17px/1.5 system-ui,-apple-system,sans-serif}
+main{width:100%;max-width:380px}h1{font-size:32px;line-height:1.1;margin:0 0 8px}
+label{display:block;font-weight:600;margin:20px 0 6px}
+input,button{width:100%;min-height:50px;border-radius:10px;border:0;padding:10px 14px;font:inherit}
+input{background:#fff;color:#16212C;text-transform:uppercase}
+button{margin-top:12px;background:#16212C;color:#fff;font-weight:600;cursor:pointer}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#fout{min-height:1.5em;font-weight:600}[hidden]{display:none}
+</style></head><body>
+<main>
+<h1>Op weg naar Gent</h1>
+<p id="bezig" role="status">Laden…</p>
+<form id="f" hidden>
+<label for="code">Je code</label>
+<input id="code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="40" required>
+<button>Openen</button>
+<p>Eenmalig op dit toestel. Hoofdletters en streepjes maken niet uit.</p>
+</form>
+<p id="fout" role="alert"></p>
+</main>
+<script>
+(async()=>{
+const $=i=>document.getElementById(i), SLOT='gent-code';
+const lees=()=>{try{return localStorage.getItem(SLOT)}catch(e){return null}};
+if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+const haal=async()=>{const r=await fetch('data.enc',{cache:'no-store'});if(!r.ok)throw 0;return (await r.text()).trim()};
+async function open(code,enc){
+  const b=Uint8Array.from(atob(enc),x=>x.charCodeAt(0));
+  const basis=await crypto.subtle.importKey('raw',new TextEncoder().encode(code),'PBKDF2',false,['deriveKey']);
+  const k=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:b.slice(0,16),iterations:200000},basis,{name:'AES-GCM',length:256},false,['decrypt']);
+  return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(16,28)},k,b.slice(28)));
+}
+// Draait binnen het dashboard: is er een nieuwe stand als je de app weer opent, dan herladen
+function ververs(){
+  let bezig=false;
+  const kijk=async()=>{if(document.hidden||bezig)return;bezig=true;
+    try{const r=await fetch('data.enc',{cache:'no-store'});if(r.ok&&(await r.text()).trim()!==window.__gentEnc)location.reload()}catch(e){}
+    bezig=false};
+  document.addEventListener('visibilitychange',kijk);setInterval(kijk,6e5);
+}
+function toon(html,enc){
+  const app=document.head.innerHTML.match(/<!--app-->([\s\S]*?)<!--\/app-->/)[1];
+  window.__gentEnc=enc;
+  html=html.replace('</title>',()=>'</title>'+app).replace('</body>',()=>'<script>('+ververs+')()<\/script></body>');
+  document.open();document.write(html);document.close();
+}
+let enc;
+try{enc=await haal()}catch(e){$('bezig').hidden=true;$('fout').textContent='Geen verbinding. Open de app nog eens zodra je internet hebt.';return}
+const oud=lees();
+if(oud){try{const h=await open(oud,enc);return toon(h,enc)}catch(e){$('fout').textContent='De bewaarde code past niet meer. Vul de nieuwe code in.'}}
+$('bezig').hidden=true;$('f').hidden=false;
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const code=$('code').value.toUpperCase().replace(/[^A-Z0-9]/g,'');
+  $('fout').textContent='';let h;
+  try{h=await open(code,enc)}catch(_){$('fout').textContent='Deze code klopt niet. Controleer hem en probeer het opnieuw.';return}
+  try{localStorage.setItem(SLOT,code);navigator.storage?.persist?.()}catch(_){}
+  toon(h,enc);
+});
+})();
+</script></body></html>
